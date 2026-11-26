@@ -67,7 +67,10 @@ import yt_dlp  # noqa: E402
 # --------------------------------------------------------------------------
 CONFIG_PATH = os.path.join(os.path.expanduser("~"), ".insta_indirici.json")
 DEFAULT_DIR = os.path.join(os.path.expanduser("~"), "Downloads", "Instagram")
-BROWSERS = ["firefox", "chrome", "edge", "safari", "brave", "opera", "yok"]
+COOKIE_FILE_OPTION = "cookies.txt dosyası"
+BROWSERS = ["firefox", "chrome", "edge", "safari", "brave", "opera", COOKIE_FILE_OPTION, "yok"]
+# Windows'ta bu tarayıcılar çerezleri Chrome'a özel anahtarla şifreler (Chrome 127+)
+CHROMIUM = {"chrome", "edge", "brave", "opera"}
 
 
 def default_browser():
@@ -113,11 +116,25 @@ def open_folder(path):
         subprocess.Popen(["xdg-open", path])
 
 
-def friendly_error(msg):
+def is_cookie_error(msg):
     low = msg.lower()
-    if "cookie" in low and ("copy" in low or "decrypt" in low or "database" in low):
-        return ("Tarayıcı çerezleri okunamadı. Tarayıcıyı tamamen kapatıp tekrar dene "
-                "ya da listeden Firefox'u seç (en sorunsuz olanı).")
+    return any(k in low for k in ("cookie", "dpapi", "decrypt", "keyring"))
+
+
+def cookie_help(browser):
+    if sys.platform.startswith("win") and browser in CHROMIUM:
+        return ("Chrome/Edge/Brave/Opera, Windows'ta çerezleri güvenlik için şifreliyor ve "
+                "başka programların okumasına izin vermiyor (tarayıcıyı kapatmak da işe yaramaz).\n\n"
+                "Çözüm: Firefox'ta Instagram'a giriş yapıp listeden 'firefox'u seç, "
+                "ya da bir eklentiyle cookies.txt dosyası alıp 'cookies.txt dosyası' seçeneğini kullan.")
+    return ("Tarayıcı çerezleri okunamadı. Tarayıcıyı kapatıp tekrar dene, listeden başka "
+            "bir tarayıcı seç ya da 'cookies.txt dosyası' seçeneğini kullan.")
+
+
+def friendly_error(msg, browser=""):
+    low = msg.lower()
+    if is_cookie_error(msg):
+        return cookie_help(browser)
     if any(k in low for k in ("login", "log in", "rate-limit", "not available", "private")):
         return ("Instagram giriş istiyor. Seçili tarayıcıda Instagram'a giriş yaptığından "
                 "emin ol. Video gizli bir hesaptaysa o hesabı takip ediyor olmalısın.")
@@ -137,6 +154,7 @@ class App(tk.Tk):
         self.cfg = load_config()
         self.events = queue.Queue()
         self.busy = False
+        self.cookie_note = ""
         self.ffmpeg = find_ffmpeg()
 
         pad = {"padx": 12, "pady": 6}
@@ -161,8 +179,16 @@ class App(tk.Tk):
         # Tarayıcı (çerezler için)
         ttk.Label(frm, text="Giriş yapılan tarayıcı:").grid(row=2, column=0, sticky="w", **pad)
         self.browser_var = tk.StringVar(value=self.cfg.get("browser", default_browser()))
-        ttk.Combobox(frm, textvariable=self.browser_var, values=BROWSERS,
-                     state="readonly", width=12).grid(row=2, column=1, sticky="w", **pad)
+        self.cookiefile = self.cfg.get("cookiefile", "")
+        row2 = ttk.Frame(frm)
+        row2.grid(row=2, column=1, columnspan=2, sticky="ew", **pad)
+        self.browser_box = ttk.Combobox(row2, textvariable=self.browser_var, values=BROWSERS,
+                                        state="readonly", width=18)
+        self.browser_box.pack(side="left")
+        self.browser_box.bind("<<ComboboxSelected>>", self.on_browser_change)
+        self.cookie_label = ttk.Label(row2, foreground="#666")
+        self.cookie_label.pack(side="left", padx=8)
+        self.refresh_cookie_label()
 
         # Butonlar
         btns = ttk.Frame(frm)
@@ -193,6 +219,27 @@ class App(tk.Tk):
         except tk.TclError:
             pass
 
+    def refresh_cookie_label(self):
+        b = self.browser_var.get()
+        if b == COOKIE_FILE_OPTION:
+            txt = os.path.basename(self.cookiefile) if self.cookiefile else "(dosya seçilmedi)"
+        elif sys.platform.startswith("win") and b in CHROMIUM:
+            txt = "Windows'ta çoğu zaman çalışmaz, Firefox önerilir"
+        else:
+            txt = ""
+        self.cookie_label.configure(text=txt)
+
+    def on_browser_change(self, _event=None):
+        if self.browser_var.get() == COOKIE_FILE_OPTION:
+            f = filedialog.askopenfilename(
+                title="cookies.txt dosyasını seç",
+                filetypes=[("Çerez dosyası", "*.txt"), ("Tüm dosyalar", "*.*")])
+            if f:
+                self.cookiefile = f
+            elif not self.cookiefile:
+                self.browser_var.set(self.cfg.get("browser", default_browser()))
+        self.refresh_cookie_label()
+
     def pick_dir(self):
         d = filedialog.askdirectory(initialdir=self.dir_var.get() or DEFAULT_DIR)
         if d:
@@ -212,10 +259,14 @@ class App(tk.Tk):
             return
         folder = self.dir_var.get().strip() or DEFAULT_DIR
         browser = self.browser_var.get()
-        self.cfg.update(folder=folder, browser=browser)
+        if browser == COOKIE_FILE_OPTION and not os.path.isfile(self.cookiefile):
+            messagebox.showinfo("cookies.txt yok", "Önce geçerli bir cookies.txt dosyası seç.")
+            return
+        self.cfg.update(folder=folder, browser=browser, cookiefile=self.cookiefile)
         save_config(self.cfg)
 
         self.set_busy(True)
+        self.cookie_note = ""
         self.progress.configure(value=0)
         self.status_var.set("Başlatılıyor…")
         threading.Thread(target=self.worker, args=(urls, folder, browser), daemon=True).start()
@@ -239,7 +290,9 @@ class App(tk.Tk):
             opts["ffmpeg_location"] = self.ffmpeg
         else:
             opts["format"] = "b"
-        if browser and browser != "yok":
+        if browser == COOKIE_FILE_OPTION:
+            opts["cookiefile"] = self.cookiefile
+        elif browser and browser != "yok":
             opts["cookiesfrombrowser"] = (browser,)
         return opts
 
@@ -252,8 +305,23 @@ class App(tk.Tk):
                 with yt_dlp.YoutubeDL(self.build_opts(folder, browser)) as ydl:
                     ydl.download([url])
                 ok += 1
+                continue
             except Exception as e:  # yt_dlp.utils.DownloadError dahil
-                failed.append(friendly_error(str(e)))
+                err = str(e)
+            if is_cookie_error(err) and browser not in ("yok", COOKIE_FILE_OPTION):
+                # Çerezler okunamadı: herkese açık videolar girişsiz de inebilir
+                self.events.put(("status", f"[{i}/{len(urls)}] Çerez okunamadı, girişsiz deneniyor…"))
+                try:
+                    with yt_dlp.YoutubeDL(self.build_opts(folder, "yok")) as ydl:
+                        ydl.download([url])
+                    ok += 1
+                    self.events.put(("cookie_note", cookie_help(browser)))
+                    continue
+                except Exception as e2:
+                    failed.append(cookie_help(browser) + "\n\n(Girişsiz deneme de başarısız oldu: "
+                                  + friendly_error(str(e2)) + ")")
+                    continue
+            failed.append(friendly_error(err, browser))
         self.events.put(("done", ok, failed, folder))
 
     # yt-dlp'den gelen geri çağrılar (arka plan iş parçacığında çalışır)
@@ -293,8 +361,11 @@ class App(tk.Tk):
                         messagebox.showerror("İndirilemedi", "\n\n".join(failed))
                     else:
                         self.progress.configure(value=100)
-                        self.status_var.set(f"Tamam! {ok} video indi → {folder}")
+                        note = " (girişsiz indirildi; tarayıcı çerezleri okunamadı)" if self.cookie_note else ""
+                        self.status_var.set(f"Tamam! {ok} video indi → {folder}{note}")
                         self.url_var.set("")
+                elif kind == "cookie_note":
+                    self.cookie_note = ev[1]
                 elif kind == "idle":
                     self.set_busy(False)
                     self.status_var.set(ev[1])

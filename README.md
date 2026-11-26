@@ -44,7 +44,7 @@ pip install -r requirements.txt
 
 | Sorun | Çözüm |
 |---|---|
-| "Tarayıcı çerezleri okunamadı" | Tarayıcıyı tamamen kapatıp tekrar dene. Windows'ta Chrome/Edge çerezleri çoğu zaman okunamıyor; **Firefox** en sorunsuz seçenek. |
+| "Tarayıcı çerezleri okunamadı" (Windows + Chrome/Edge) | Chrome 127'den beri Windows'ta Chrome/Edge/Brave/Opera çerezleri şifreleniyor ve dışarıdan okunamıyor; tarayıcıyı kapatmak işe yaramaz. Uygulama bu durumda otomatik olarak **girişsiz** dener (herkese açık videolar çoğu zaman iner). Olmazsa: **Firefox**'ta Instagram'a giriş yapıp `firefox`'u seç, ya da bir tarayıcı eklentisiyle `cookies.txt` dışa aktarıp **cookies.txt dosyası** seçeneğini kullan. |
 | "Instagram giriş istiyor" | Seçtiğin tarayıcıda Instagram'a giriş yap. Gizli hesaptaki videolar için o hesabı takip ediyor olmalısın. |
 | Daha önce çalışıyordu, artık çalışmıyor | **yt-dlp'yi güncelle** tuşuna bas ve uygulamayı yeniden aç. |
 | Video sesiz iniyor | ffmpeg kurulamamış olabilir. `pip install imageio-ffmpeg` çalıştır ya da sistemine ffmpeg kur. |
